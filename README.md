@@ -1,5 +1,9 @@
 # Road Sign Classification with a CNN from Scratch (C++ & Python)
 
+[![cpu](https://github.com/damnilo/GTSRB-Detection-from-Scratch-Cpp/actions/workflows/cpu.yml/badge.svg)](https://github.com/damnilo/GTSRB-Detection-from-Scratch-Cpp/actions/workflows/cpu.yml)
+
+**Best result: 96.49 ± 0.41% official GTSRB test accuracy (variant F: mild augmentation + BatchNorm, 20 epochs, 5 seeds). Baseline (variant A, 10 epochs): 95.06 ± 0.27%.**
+
 ## Overview
 
 This project implements a **Convolutional Neural Network (CNN) from scratch** for traffic sign classification using the **German Traffic Sign Recognition Benchmark (GTSRB)** dataset.
@@ -187,7 +191,7 @@ Official test images are standardized with the training-split mean and standard 
 
 One SGD run without augmentation or BatchNorm, evaluated with the corrected protocol, scores 94.96% (11,994 / 12,630) and a macro F1 of 92.57%. The same weights under test-set normalization score 94.88% (11,983 / 12,630).
 
-The 10-epoch ablation below is the result to quote. Each cell is the mean ± sample standard deviation over seeds 42–46. A–D use SGD (learning rate 0.015, momentum 0.95, weight decay 1e-4). E uses AdamW (learning rate 1e-3, weight decay 1e-2). Every run except A seed 42 lasted 10 epochs; that one seed lasted 20. Its accuracy, 95.27%, sits inside the range of the other A seeds, so the A mean barely moves if it is left out. Validation and test images are not augmented. The headline is that A mean, 95.06 ± 0.27, not the best seed.
+The 10-epoch ablation below is the baseline comparison. Each cell is the mean ± sample standard deviation over seeds 42–46. A–D use SGD (learning rate 0.015, momentum 0.95, weight decay 1e-4). E uses AdamW (learning rate 1e-3, weight decay 1e-2). Every run except A seed 42 lasted 10 epochs; that one seed lasted 20. Its accuracy, 95.27%, sits inside the range of the other A seeds, so the A mean barely moves if it is left out. Validation and test images are not augmented. The baseline figure is that A mean, 95.06 ± 0.27, not the best seed.
 
 | Variant | Augmentation | BatchNorm | Optimizer | Accuracy | Macro F1 | Class 27 recall | 7→8 |
 | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
@@ -207,7 +211,7 @@ The same five variants and the same five seeds were trained again for 20 epochs 
 | D | yes | yes | SGD | 95.92 ± 0.64 | 94.34 ± 1.01 | 57.7 ± 12.3 | 53.2 ± 4.1 |
 | E | yes | yes | AdamW | 92.60 ± 1.17 | 90.37 ± 1.30 | 46.3 ± 3.2 | 68.0 ± 16.3 |
 
-Among A–E, D has the highest accuracy mean at 20 epochs, 0.26 points above A, with a standard deviation of 0.64. The 100 km/h sign is still read as 120 km/h more often for D (53.2) than for A (43.4). E remains last. The headline stays the 10-epoch A mean.
+Among A–E, D has the highest accuracy mean at 20 epochs, 0.26 points above A, with a standard deviation of 0.64. The 100 km/h sign is still read as 120 km/h more often for D (53.2) than for A (43.4). E remains last. Variant F, further below, is the best configuration found.
 
 `python ablate.py F 20` repeats D with rotation of at most 5 degrees and no blur. `python ablate.py G 42 20` repeats E for one seed with the AdamW learning rate set to 5e-4. Both are in `results/ablation_followup.json`. F is the mean ± sample standard deviation over seeds 42–46. G is that single seed, not a five-seed mean.
 
@@ -216,9 +220,15 @@ Among A–E, D has the highest accuracy mean at 20 epochs, 0.26 points above A, 
 | F | mild | yes | SGD | 96.49 ± 0.41 | 95.04 ± 1.11 | 61.7 ± 12.0 | 18.4 ± 12.0 |
 | G | yes | yes | AdamW, 5e-4 | 92.66 | 90.84 | 56.7 | 47 |
 
-F is 0.84 points above the 20-epoch A mean and 0.57 points above D. Its standard deviation is 0.41. The 100 km/h sign is read as 120 km/h 18.4 times, compared with 43.4 for A and 53.2 for D. G seed 42 scores 92.66%, next to the E mean of 92.60 ± 1.17. The headline stays the 10-epoch A mean, 95.06 ± 0.27.
+F is 0.84 points above the 20-epoch A mean and 0.57 points above D. Its standard deviation is 0.41. The 100 km/h sign is read as 120 km/h 18.4 times, compared with 43.4 for A and 53.2 for D. G seed 42 scores 92.66%, next to the E mean of 92.60 ± 1.17. The best result is therefore F, 96.49 ± 0.41 (20 epochs, 5 seeds). The 10-epoch baseline is A, 95.06 ± 0.27.
 
 Per-seed metrics for the 10-epoch runs live in `checkpoints/<variant>/seed<N>/metrics.json`. That aggregate is `results/ablation.json`. The 20-epoch aggregate is `results/ablation_e20.json`. The follow-up aggregate is `results/ablation_followup.json`.
+
+Grad-CAM gallery of misclassified official-test images for checkpoint `checkpoints/C/seed42` (each pair is the sign and its heatmap; labels read `t<true class> p<predicted class> <confidence>`; the list is in `results/failures.md`), and the confusion matrix image from `results/gradcam/`:
+
+![Grad-CAM gallery of misclassified test images](results/gradcam/gallery.png)
+
+![Confusion matrix](results/gradcam/confusion.png)
 
 `python robustness.py` repeats the official test of `checkpoints/A/seed42` after a fixed change to every test image. Pixels stay in [0, 1], the change is clipped back into that range, and the checkpoint's training-set mean and standard deviation are applied afterwards. Brightness adds a constant. Contrast is `(pixel - 0.5) * alpha + 0.5`. Blur is a Gaussian kernel; sigma 0 lets the 3×3 kernel set the width. ECE is the 15-bin expected calibration error of the softmax probability on the predicted class. This is one seed, not the five-seed mean above. The clean row is the same 95.27% (12,033 / 12,630) as that checkpoint's `metrics.json`.
 
@@ -252,7 +262,7 @@ At batch 64 the full C++ forward takes 30.933 ms (2,069 images/s). The PyTorch t
 
 ## CUDA
 
-The device path is checked by `cpp_bench/bench_eval` and by `python eval.py --checkpoint checkpoints/A/seed42 --device cuda`. Numbers below are from a Tesla T4. Tiled GEMM and cuBLAS matched the CPU product to `1e-4`. The custom tiled GEMM is not faster than cuBLAS on either convolution shape. A later session rewrote the timing table in `results/bench_cuda.md` with slower rows for every backend. That shift is not copied here.
+The device path is checked by `cpp_bench/bench_eval` and by `python eval.py --checkpoint checkpoints/A/seed42 --device cuda`. Numbers below are from a Tesla T4. Tiled GEMM and cuBLAS matched the CPU product to `1e-4`. The custom tiled GEMM is not faster than cuBLAS on either convolution shape. The tables below come from one T4 run. `results/bench_cuda.md` holds a later run of the same benchmark with slower timings for every backend (for example, model A kernels on the device take 4.622 ms there, against 3.020 ms below), so absolute numbers vary between runs. In both runs cuBLAS is ahead of the tiled GEMM on both shapes.
 
 | shape | backend | ms | img/s |
 | --- | --- | ---: | ---: |
@@ -338,4 +348,6 @@ The official test of `checkpoints/C/seed42` is in `results/test_metrics_cuda_bn.
 ## License
 
 This project was developed for educational purposes as part of a university course in Artificial Intelligence.
+
+Released under the MIT License (see `LICENSE`).
 
