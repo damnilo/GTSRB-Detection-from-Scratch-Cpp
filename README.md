@@ -1,10 +1,100 @@
-# Road Sign Classification with a CNN from Scratch (C++ & Python)
+# Road Sign Classification with a CNN from Scratch (C++ & CUDA)
+
+[![cpu](https://github.com/damnilo/GTSRB-Detection-from-Scratch-Cpp/actions/workflows/cpu.yml/badge.svg)](https://github.com/damnilo/GTSRB-Detection-from-Scratch-Cpp/actions/workflows/cpu.yml)
+[![License: MIT](https://img.shields.io/github/license/damnilo/GTSRB-Detection-from-Scratch-Cpp)](LICENSE)
+
+A convolutional network for the German Traffic Sign Recognition Benchmark (43 classes), written from scratch in C++ with no PyTorch or TensorFlow, and exposed to Python through pybind11. Custom CUDA kernels cover the forward and backward pass and the optimizer step, and are checked against the CPU path and a PyTorch twin to `1e-4`.
+
+## Highlights
+
+- **96.49 ± 0.41% official-test accuracy** with variant F (mild augmentation + BatchNorm, SGD, 20 epochs, mean ± std over 5 seeds). The 10-epoch baseline, variant A, is 95.06 ± 0.27%.
+- **Everything is hand-written in C++:** Conv2D, BatchNorm2D, Dense, MaxPool2D, Dropout, ReLU, SoftMax, cross-entropy, SGD with momentum, AdamW, backpropagation and model serialization.
+- **Custom CUDA kernels for the forward and backward pass:** tiled GEMM, im2col/col2im, BatchNorm, MaxPool and ReLU forward and backward, plus device SGD and AdamW updates. Device training steps match the CPU update within `1e-4` (`results/bench_cuda.md`).
+- **Measured on a Tesla T4:** 27,096 images/s on the official test set, with the weights already on the device. The custom tiled GEMM is **not** faster than cuBLAS on either convolution shape, and the C++ CPU forward is slower than its PyTorch twin; both are reported in the details below.
+- **Checked, not assumed:** forward activations and parameter gradients match a PyTorch twin to `1e-4`, the same test runs on GitHub Actions without CUDA, and the train/validation split is group-aware so one recording track never sits in both.
+
+## Results
+
+| Measurement | Result | Model and source |
+| --- | ---: | --- |
+| Best accuracy | **96.49 ± 0.41%** | variant F, 20 epochs, seeds 42–46 (`results/ablation_followup.json`) |
+| Baseline accuracy | 95.06 ± 0.27% | variant A, 10 epochs, seeds 42–46 (`results/ablation.json`) |
+| Same variants at 20 epochs | A 95.65 ± 0.30%, D 95.92 ± 0.64% | `results/ablation_e20.json` |
+| **CUDA test throughput** | **27,096 img/s** (466.117 ms for 12,630 images) | **variant A, seed 42 checkpoint, 95.27% (12,033 / 12,630)**, Tesla T4 (`results/test_metrics_cuda.json`) |
+| CUDA test throughput, BatchNorm | 20,810 img/s | variant C, seed 42 checkpoint, 94.62% (11,951 / 12,630) (`results/test_metrics_cuda_bn.json`) |
+
+> The 27,096 img/s throughput was measured on the **variant A / seed 42 checkpoint (95.27%)**. The **96.49 ± 0.41%** accuracy is the **variant F five-seed mean**. They come from different models, so read them as two separate results, not as one model that is both fastest and most accurate.
+
+Grad-CAM gallery of misclassified official-test images (checkpoint `checkpoints/C/seed42`) and its confusion matrix:
+
+![Grad-CAM gallery of misclassified test images](results/gradcam/gallery.png)
+
+![Confusion matrix](results/gradcam/confusion.png)
+
+## Quick start
+
+Download the [GTSRB dataset from Kaggle](https://www.kaggle.com/datasets/meowmeowmeowmeowmeow/gtsrb-german-traffic-sign). You need C++17, CMake, Python 3, pybind11, NumPy, OpenCV and pandas; CUDA is optional.
+
+```bash
+mkdir build
+cd build
+cmake ..
+cmake --build .
+```
+
+The CPU Docker image builds the same extension and runs the reference tests (no CUDA, no dataset):
+
+```bash
+docker build -t gtsrb-cnn .
+docker run --rm gtsrb-cnn
+```
+
+Train, then evaluate on the official test set:
+
+```bash
+python model.py
+python test.py
+python eval.py
+```
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `cpp/` | Layers, loss, optimizers, tensor, GEMM, serialization, pybind11 bindings |
+| `cuda/` | Device kernels |
+| `cpp_bench/` | CUDA checks against the CPU path and cuBLAS |
+| `model.py`, `ablate.py`, `eval.py`, `gradcam.py` | Training, ablations, official-test metrics, Grad-CAM |
+| `tests/`, `.github/workflows/cpu.yml` | PyTorch reference tests and the CPU CI |
+| `bench/`, `results/`, `docs/tech_report.md` | CPU benchmark, measured results, write-up |
+
+## Testing
+
+```bash
+python -m pytest tests/test_reference.py
+```
+
+That file is the PyTorch twin: forward activations and parameter gradients to `1e-4`, finite differences of `Conv2D` and `Dense`, softmax row sum, dropout as identity in eval, a save/load roundtrip and a split-leakage check. To evaluate a checkpoint on the GPU (needs a module built with `nvcc`):
+
+```bash
+python eval.py --checkpoint checkpoints/A/seed42 --device cuda
+```
+
+## Details
+
+The full original README follows, unchanged, in the sections below.
+
+<details>
+<summary>Original introduction (headline, unchanged)</summary>
 
 [![cpu](https://github.com/damnilo/GTSRB-Detection-from-Scratch-Cpp/actions/workflows/cpu.yml/badge.svg)](https://github.com/damnilo/GTSRB-Detection-from-Scratch-Cpp/actions/workflows/cpu.yml)
 
 **Best result: 96.49 ± 0.41% official GTSRB test accuracy (variant F: mild augmentation + BatchNorm, 20 epochs, 5 seeds). Baseline (variant A, 10 epochs): 95.06 ± 0.27%.**
 
-## Overview
+</details>
+
+<details>
+<summary>Overview</summary>
 
 This project implements a **Convolutional Neural Network (CNN) from scratch** for traffic sign classification using the **German Traffic Sign Recognition Benchmark (GTSRB)** dataset.
 
@@ -14,9 +104,10 @@ Dataset can be found on this link:
 
 Unlike frameworks such as PyTorch or TensorFlow, all neural network components—including convolution, pooling, activation functions, dropout, optimization, loss computation, and backpropagation—are implemented manually in **C++**. The C++ library is exposed to Python through **pybind11**, while Python is used for dataset handling, training, evaluation, and visualization.
 
----
+</details>
 
-## Features
+<details>
+<summary>Features</summary>
 
 * CNN implementation from scratch in C++
 * Forward and backward propagation
@@ -32,9 +123,10 @@ Unlike frameworks such as PyTorch or TensorFlow, all neural network components�
 * Test dataset evaluation
 * Group-aware train/validation split to prevent data leakage
 
----
+</details>
 
-## Project Structure
+<details>
+<summary>Project structure</summary>
 
 ```
 .
@@ -57,9 +149,10 @@ Unlike frameworks such as PyTorch or TensorFlow, all neural network components�
 └── CMakeLists.txt
 ```
 
----
+</details>
 
-## Network Architecture
+<details>
+<summary>Network architecture</summary>
 
 The implemented CNN consists of:
 
@@ -93,9 +186,10 @@ Softmax
 
 Ablation variants C, D, and E insert `BatchNorm2D` after each convolution and before ReLU. Variants B, D, and E augment training batches before normalization. Validation and test images are never augmented.
 
----
+</details>
 
-## Dataset
+<details>
+<summary>Dataset</summary>
 
 The project uses the **German Traffic Sign Recognition Benchmark (GTSRB)** consisting of **43 traffic sign classes**.
 
@@ -108,9 +202,10 @@ Images are:
 
 Training and validation sets are generated using a **group-aware stratified split**, ensuring images from the same recording sequence are never split between both sets.
 
----
+</details>
 
-## Building
+<details>
+<summary>Building</summary>
 
 ### Requirements
 
@@ -140,9 +235,10 @@ docker run --rm gtsrb-cnn
 
 The measured write-up is `docs/tech_report.md`.
 
----
+</details>
 
-## Training
+<details>
+<summary>Training</summary>
 
 Run:
 
@@ -152,9 +248,10 @@ python model.py
 
 The best-performing model is saved as `best_model.bin`, with `checkpoints/norm.npz` and `checkpoints/config.json`. `python ablate.py` trains variants A–E on seeds 42–46 and writes each run under `checkpoints/<variant>/seed<N>/`. A finished seed is skipped when its `metrics.json` already exists. Variant E is AdamW on the augmented BatchNorm model; A–D use SGD. `python ablate.py F 20` is that same BatchNorm SGD model trained for 20 epochs, with rotation of at most 5 degrees and no blur. `python ablate.py G 42` is one seed of variant E with the AdamW learning rate set to 5e-4. F and G write `results/ablation_followup.json`. `.gitignore` ignores every `best_model.bin` except `checkpoints/A/seed42/best_model.bin`. That run has no BatchNorm, so it has no `bn.npz`. `norm.npz`, `config.json`, and `metrics.json` are committed for the ablation.
 
----
+</details>
 
-## Testing
+<details>
+<summary>Testing (original)</summary>
 
 Evaluate the trained model on the official test dataset:
 
@@ -183,9 +280,10 @@ python eval.py --checkpoint checkpoints/A/seed42 --device cuda
 
 The CUDA command needs a module built with `nvcc`. A checkpoint without BatchNorm writes `results/test_metrics_cuda.json`. A BatchNorm checkpoint writes `results/test_metrics_cuda_bn.json`. The first batch must match the CPU logits to `1e-4` before the official test runs. On a Tesla T4, `results/test_metrics_cuda.json` records 95.273% (12,033 / 12,630) and 27,096.176 images/s for `checkpoints/A/seed42`. `results/test_metrics_cuda_bn.json` records 94.624% (11,951 / 12,630) and 20,809.659 images/s for `checkpoints/C/seed42`, the same accuracy and macro F1 as that checkpoint's CPU `metrics.json`. `python gradcam.py` writes `results/failures.md` and the panels in `results/gradcam/`. The gallery checked in with this repository is checkpoint `checkpoints/C/seed42`: 679 of 12,630 test images are wrong, 38 of them read the 100 km/h sign as 120 km/h, and 14 read pedestrians as bicycles crossing.
 
----
+</details>
 
-## Evaluation
+<details>
+<summary>Evaluation, ablations and robustness</summary>
 
 Official test images are standardized with the training-split mean and standard deviation. An earlier README table reported 95.66% (12,082 / 12,630). That number used the test set's own statistics and is not the current protocol.
 
@@ -250,17 +348,19 @@ Darkening every test image by 0.2 drops this seed to 76.74%. The same shift brig
 
 Forward activations and parameter gradients match a PyTorch twin of the same network to within `1e-4` (`python -m pytest tests/test_reference.py`). The same test runs on GitHub Actions from `.github/workflows/cpu.yml`, without CUDA and without the dataset. Matrix products use a tiled kernel when there are enough 16×16 tiles, and OpenBLAS otherwise. Training sets `OMP_NUM_THREADS` to 4 unless that variable is already set, so the convolution weight gradient stays on the performance cores.
 
----
+</details>
 
-## CPU benchmark
+<details>
+<summary>CPU benchmark</summary>
 
 `python bench/bench_cpu.py` writes `results/bench_cpu.md`. The run below used 4 threads on Intel64 Family 6 Model 197 Stepping 2. Each cell is the median of 10 timings after 5 warmups. Dropout is off, and the inputs are built outside the timer.
 
 At batch 64 the full C++ forward takes 30.933 ms (2,069 images/s). The PyTorch twin takes 4.672 ms (13,699 images/s). The C++ network is slower on this CPU. The same file has the batch 1 and 16 rows, and separate rows for each convolution and dense layer.
 
----
+</details>
 
-## CUDA
+<details>
+<summary>CUDA</summary>
 
 The device path is checked by `cpp_bench/bench_eval` and by `python eval.py --checkpoint checkpoints/A/seed42 --device cuda`. Numbers below are from a Tesla T4. Tiled GEMM and cuBLAS matched the CPU product to `1e-4`. The custom tiled GEMM is not faster than cuBLAS on either convolution shape. The tables below come from one T4 run. `results/bench_cuda.md` holds a later run of the same benchmark with slower timings for every backend (for example, model A kernels on the device take 4.622 ms there, against 3.020 ms below), so absolute numbers vary between runs. In both runs cuBLAS is ahead of the tiled GEMM on both shapes.
 
@@ -290,9 +390,10 @@ The official test of `checkpoints/A/seed42` is in `results/test_metrics_cuda.jso
 
 The official test of `checkpoints/C/seed42` is in `results/test_metrics_cuda_bn.json`. Accuracy is 94.624% (11,951 / 12,630) and macro F1 is 92.610%, the same values as that checkpoint's CPU `metrics.json`. The first batch matched the CPU logits to `1e-4`. The timed pass took 606.930 ms (20,809.659 images/s).
 
----
+</details>
 
-## Implemented Components
+<details>
+<summary>Implemented components</summary>
 
 ### Layers
 
@@ -321,9 +422,10 @@ The official test of `checkpoints/C/seed42` is in `results/test_metrics_cuda_bn.
 * Dataset loading and group-aware split
 * Official-test evaluation and the ablation runner
 
----
+</details>
 
-## Technologies
+<details>
+<summary>Technologies</summary>
 
 * C++
 * Python
@@ -336,18 +438,21 @@ The official test of `checkpoints/C/seed42` is in `results/test_metrics_cuda_bn.
 * CUDA (optional; the bench and the Python module skip it when `nvcc` is absent)
 * CMake
 
----
+</details>
 
-## Future Improvements
+<details>
+<summary>Future improvements</summary>
 
 * AVX2 microkernel and fewer activation copies
 * Residual architectures
 
----
+</details>
 
-## License
+<details>
+<summary>License</summary>
 
 This project was developed for educational purposes as part of a university course in Artificial Intelligence.
 
 Released under the MIT License (see `LICENSE`).
 
+</details>
